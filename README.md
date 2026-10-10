@@ -5,7 +5,7 @@
 
 <div align="center">
 
-[![Version](https://img.shields.io/badge/version-0.5.0-blue?style=flat-square)](./CHANGELOG.md) [![TypeScript](https://img.shields.io/badge/TypeScript-7.0-3178C6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org/) [![Bun](https://img.shields.io/badge/Bun-%3E%3D1.3-000?style=flat-square&logo=bun&logoColor=white)](https://bun.sh/)
+[![Version](https://img.shields.io/badge/version-0.6.0-blue?style=flat-square)](./CHANGELOG.md) [![TypeScript](https://img.shields.io/badge/TypeScript-7.0-3178C6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org/) [![Bun](https://img.shields.io/badge/Bun-%3E%3D1.3-000?style=flat-square&logo=bun&logoColor=white)](https://bun.sh/)
 
 </div>
 
@@ -98,7 +98,9 @@ questions: (record: ToolQuery) => ({
 }),
 ```
 
-The repo also ships `mcp-error-triage`. It reads MCP server tool errors and asks two things: who caused the error, compared in `derive` with a rule-based label the record carries, and whether the text shown to the caller explains what went wrong. Sample inputs for all three experiments are in `samples/`.
+The repo also ships `mcp-error-triage`. It reads MCP server tool errors and asks two things: who caused the error, compared in `derive` with a rule-based label the record carries, and whether the text shown to the caller explains what went wrong. Sample inputs for these three experiments are in `samples/`.
+
+`fleet-issue-labels` proposes type and flag labels for open GitHub issues and diffs them against the labels already on each issue. Its input comes from GitHub rather than a sample file: `bun run scripts/label-issues.ts --repos <a,b,c>` fetches the open issues with `gh`, runs the experiment over the maintainer-authored ones, and writes a report of proposed changes to `results/issue-labels/`. It never edits an issue.
 
 ## Commands
 

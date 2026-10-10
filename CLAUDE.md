@@ -61,6 +61,7 @@ Record → `experiment.state(record)` → `JevClient.ask(state, questionsFor(exp
 - **Issue labels:** `bug` / `enhancement` / `documentation` are for the harness itself; `idea` marks a parked write-up that lives in `docs/ideas/` (one issue per file, body points at the doc); `experiment` marks a concrete run to do — a question, the data, and what result would settle it. An `idea` becomes an `experiment` when someone commits to running it. `duplicate` / `wontfix` for closing.
 - `changelog/` — one file per version; `CHANGELOG.md` is generated (`bun run changelog:build`), never hand-edited.
 - `samples/` — small synthetic inputs; `results/` — run output, gitignored.
+- `scripts/label-issues.ts` — the driver for `experiments/fleet-issue-labels.ts`: fetches open issues with `gh issue list`, runs the experiment, and writes a proposed-label report to `results/issue-labels/` (the hand-labeled `truth.jsonl` for `calibrate` lives there too). Report only; its header holds the review procedure and label meanings.
 
 ## Triggers
 
