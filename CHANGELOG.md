@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.7.0](changelog/0.7.x/0.7.0.md) — 2026-12-30 · ⚠️ Breaking
+
+Jev 1.16 is the default model, structured questions reach OpenRouter as written, `costUsd` is the billed amount, and a run stops when the account runs out of credit.
+
 ## [0.6.0](changelog/0.6.x/0.6.0.md) — 2026-10-10
 
 `fleet-issue-labels` experiment and `scripts/label-issues.ts`: proposed GitHub issue labels diffed against the labels already applied.

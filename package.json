@@ -1,6 +1,6 @@
 {
   "name": "jev-harness",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "private": true,
   "type": "module",
   "description": "Harness for TypeSafe's Jev decision model: typed questions over datasets via OpenRouter, JSONL answers, summary reports.",
@@ -48,11 +48,11 @@
     "changelog:check": "bun run scripts/build-changelog.ts --check"
   },
   "dependencies": {
-    "zod": "^4.6.5"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.5.14",
-    "@types/bun": "^1.4.2",
-    "typescript": "^7.0.2"
+    "@biomejs/biome": "^2.6.12",
+    "@types/bun": "^1.5.0",
+    "typescript": "^7.1.2"
   }
 }
