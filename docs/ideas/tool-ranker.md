@@ -59,7 +59,7 @@ questions: {
 | **A. Rerank** | Embeddings pick the top 50 to 250; Jev reorders them and sets the cut | Smallest change, keeps the offline index, safe fallback to cosine order. Cannot recover a tool the first stage dropped |
 | **B. Two-stage** | Choice over servers, then Choice over the winning servers' tools | No embedding dependency. A wrong first stage is unrecoverable, so carry the top few servers forward |
 | **C. Sharded single request** | Several Choice questions in one request, each over a shard of at most 254 tools plus `none` | One round trip over the whole catalog. Probabilities are normalized per shard, so cross-shard ordering may not be comparable |
-| **D. Noul per tool** | One "this tool is relevant" question per candidate | Directly comparable scores and natural multi-label output. Only viable if the per-request question limit allows hundreds |
+| **D. Noul per tool** | One "this tool is relevant" question per candidate | Directly comparable scores and natural multi-label output. The candidates have to fit the request's token limit |
 
 Design A is the form step 3 measures. B through D only matter if a serving-path ranker is ever built.
 
@@ -72,9 +72,10 @@ Design A is the form step 3 measures. B through D only matter if a serving-path 
 
 ## Risks and open questions
 
-- **An external paid model in a hot path.** Every search would send the user's query, and in the conversation-aware form recent turns, to OpenRouter and TypeSafe, over an endpoint still labeled alpha. That is a latency, availability, cost, and privacy change for a hosted public endpoint. Any serving-path use must be optional with a silent fallback, and disclosed.
+- **An external paid model in a hot path.** Every search would send the user's query, and in the conversation-aware form recent turns, to OpenRouter and TypeSafe. That is a latency, availability, cost, and privacy change for a hosted public endpoint. Any serving-path use must be optional with a silent fallback, and disclosed.
 - **Option-count and option-length limits.** 255 options is the documented ceiling; how accuracy degrades as options and description length grow is unknown.
-- **Per-request question limit**, which decides whether design D is possible.
+- **Option order.** TypeSafe documents a lean toward the option listed first, which a shortlist sorted by cosine score would hide inside a good-looking result. Shuffle the candidates and check that the ranking holds.
+- **Whether design D beats a single Choice.** There is no limit on questions per request, only the 64k tokens they share with the state, so one Noul per candidate is possible.
 - **Whether the static option block is cached upstream.** If not, every query pays for the full catalog text again.
 - **Calibration.** The adaptive cut only works if the probabilities mean something; an issue-labeling run over several hundred GitHub issues suggested type Choices are well behaved and some Noul flags are overconfident. Check calibration on the labeled set before relying on the distribution.
 - **Model pinning.** A ranker tuned on one Jev version needs re-evaluation on the next; the labeled set is the regression suite.

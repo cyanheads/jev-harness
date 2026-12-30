@@ -55,7 +55,7 @@ A development script in `mcp-ts-core` (working name `probe:descriptions`), run o
 
 - How many options and how much description text a Choice question tolerates before accuracy drops (context rot), which bounds how large a server can be probed in one request.
 - Whether Jev's margins are stable enough run to run to serve as a regression metric, or need averaging.
-- Whether a frontier model given the same probe disagrees with Jev often enough that Jev-only hits are mostly noise. The planned comparison mode ([`llm-comparison.md`](llm-comparison.md)) would answer this.
+- Whether a frontier model given the same probe disagrees with Jev often enough that Jev-only hits are mostly noise. Running the probe again with `--model` set to another vendor's decision model, then `jev compare`, would answer this.
 - Where intents come from at fleet scale without being circular.
 
 ## Decisions
