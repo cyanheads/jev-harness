@@ -13,8 +13,8 @@ import { z } from 'zod';
 
 /**
  * A question field that accepts free-form JSON structure (instructions, criteria).
- * `null` stands alone only as a Choice option value: OpenRouter answers a null
- * instruction, Score level, or Noul side with a 400.
+ * `null` stands alone only as a Choice option value: a null Score level is a
+ * 400, and so is a null instruction on a Noul without criteria.
  */
 export const entrySchema: z.ZodType<Entry> = z.lazy(() =>
   z.union([z.string(), z.null(), z.array(entrySchema), z.record(z.string(), entrySchema)]),
@@ -38,8 +38,8 @@ export interface ScoreQuestion {
 export interface NoulQuestion {
   readonly type: 'noul';
   readonly instructions: NonNullable<Entry>;
-  /** Both sides or neither — OpenRouter rejects a criteria object with one side missing. */
-  readonly criteria?: { readonly true: NonNullable<Entry>; readonly false: NonNullable<Entry> };
+  /** What counts as a yes and as a no. Either side can stand alone. */
+  readonly criteria?: { readonly true?: NonNullable<Entry>; readonly false?: NonNullable<Entry> };
 }
 
 export type Question = ChoiceQuestion | ScoreQuestion | NoulQuestion;
@@ -89,7 +89,8 @@ export interface ScoreAnswer {
   readonly type: 'score';
   /** Probability-weighted position; can land between levels. */
   readonly score: number;
-  readonly legend: Readonly<Record<string, string>>;
+  /** The levels as they were declared, by index: a structured level comes back structured. */
+  readonly legend: Readonly<Record<string, Entry>>;
   readonly probabilities: Readonly<Record<string, number>>;
   readonly confidence: number;
 }
@@ -121,7 +122,7 @@ export const answerSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('score'),
     score: z.number(),
-    legend: z.record(z.string(), z.string()),
+    legend: z.record(z.string(), entrySchema),
     probabilities: z.record(z.string(), z.number()),
     confidence: z.number(),
   }),

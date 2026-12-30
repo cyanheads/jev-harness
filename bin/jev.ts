@@ -23,7 +23,7 @@
  * changed between two runs. None of the three calls Jev.
  */
 
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, existsSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -41,7 +41,7 @@ import { JevClient, JevHttpError, type Provider, type State } from '../src/clien
 import { listExperiments, loadExperiment, questionsFor } from '../src/experiments/index.ts';
 import { loadRecords, readJsonl } from '../src/input/index.ts';
 import { choice, noul, type Question, type Questions, score } from '../src/questions/index.ts';
-import { type RunRow, renderReport, runExperiment } from '../src/run/index.ts';
+import { type RunRow, readRows, renderReport, runExperiment } from '../src/run/index.ts';
 
 const USAGE = `usage:
   jev run <experiment> --input <path|-> [--out results/] [--limit N] [--concurrency 8]
@@ -187,10 +187,13 @@ async function main(): Promise<void> {
           progress();
         },
       }).catch((error: unknown) => {
-        if (!(error instanceof JevHttpError && error.isAuthFailure)) throw error;
-        console.error(
-          `\n${error.message}\nThe run stopped: the key was rejected. A key exported in the shell takes precedence over .env.`,
-        );
+        if (!(error instanceof JevHttpError && error.isAccountFailure)) throw error;
+        const reason =
+          error.status === 402
+            ? 'the account is out of credit.'
+            : 'the key was rejected. A key exported in the shell takes precedence over .env.';
+        const finish = existsSync(rowsPath) ? `\nFinish it with --resume ${rowsPath}` : '';
+        console.error(`\n${error.message}\nThe run stopped: ${reason}${finish}`);
         process.exit(1);
       });
       process.stderr.write('\n');
@@ -232,7 +235,7 @@ async function main(): Promise<void> {
         console.error(USAGE);
         process.exit(1);
       }
-      const rows = (await readJsonl(values.rows)) as RunRow[];
+      const rows = await readRows(values.rows);
       const truth = new Map(
         (await readJsonl(values.truth)).map((line) => {
           const { id, truth } = truthLineSchema.parse(line);
@@ -248,7 +251,7 @@ async function main(): Promise<void> {
         console.error(USAGE);
         process.exit(1);
       }
-      const runs = await Promise.all(rest.map(async (path) => (await readJsonl(path)) as RunRow[]));
+      const runs = await Promise.all(rest.map(readRows));
       console.log(renderStability(stability(runs), runs.length));
       break;
     }
@@ -259,8 +262,8 @@ async function main(): Promise<void> {
         console.error(USAGE);
         process.exit(1);
       }
-      const [runA, runB] = await Promise.all([readJsonl(before), readJsonl(after)]);
-      console.log(renderComparison(compare(runA as RunRow[], runB as RunRow[]), [before, after]));
+      const [runA, runB] = await Promise.all([readRows(before), readRows(after)]);
+      console.log(renderComparison(compare(runA, runB), [before, after]));
       break;
     }
 
@@ -272,7 +275,7 @@ async function main(): Promise<void> {
 
 /** The rows of an earlier run of `experiment`, which `--resume` appends to. */
 async function readPriorRows(path: string, experiment: string): Promise<RunRow[]> {
-  const rows = (await readJsonl(path)) as RunRow[];
+  const rows = await readRows(path);
   const other = rows.find((r) => r.experiment !== experiment);
   if (other) {
     throw new Error(`${path} holds rows of experiment "${other.experiment}", not "${experiment}"`);
@@ -282,7 +285,8 @@ async function readPriorRows(path: string, experiment: string): Promise<RunRow[]
 
 /**
  * `id=question` for nouls; `id=question|a,b,c` for choices (options) and
- * scores (ordered levels). The id is optional: `question|a,b` gets `q<N>`.
+ * scores (ordered levels). The id is optional: `question|a,b` gets `q<N>`. An id
+ * is one word, so an `=` later in a question is part of the question.
  */
 function parseAdHocQuestions(nouls: string[], choices: string[], scores: string[]): Questions {
   const questions: Record<string, Question> = {};
@@ -291,9 +295,9 @@ function parseAdHocQuestions(nouls: string[], choices: string[], scores: string[
     n += 1;
     const bar = withList ? spec.lastIndexOf('|') : -1;
     const head = bar < 0 ? spec : spec.slice(0, bar);
-    const eq = head.indexOf('=');
-    const id = eq > 0 ? head.slice(0, eq).trim() : `q${n}`;
-    const q = eq > 0 ? head.slice(eq + 1).trim() : head.trim();
+    const named = head.match(/^\s*([^\s=]+)\s*=(.*)$/s);
+    const id = named?.[1] ?? `q${n}`;
+    const q = (named?.[2] ?? head).trim();
     if (Object.hasOwn(questions, id)) throw new Error(`question id "${id}" is used twice`);
     const list =
       bar < 0

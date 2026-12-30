@@ -14,9 +14,10 @@
  * how many rows that keeps, how many of them were right (a Noul: were true),
  * and what share of all right (true) rows it keeps.
  *
- * A truth value that cannot be scored is counted under `skipped`, never dropped
- * silently: the row has no such answer, the truth is the wrong kind for the
- * answer type, or it names an option or level the question does not have.
+ * Truth that cannot be scored is counted, never dropped silently. A value lands
+ * under `skipped` when the row has no such answer, the truth is the wrong kind
+ * for the answer type, or it names an option or level the question does not
+ * have; a whole record lands under `unmatched` when the run has no row for it.
  */
 
 import { z } from 'zod';
@@ -75,6 +76,8 @@ export interface Calibration {
   readonly questions: readonly QuestionCalibration[];
   /** Truth values that could not be scored, by question id. */
   readonly skipped: Readonly<Record<string, number>>;
+  /** Truth records whose id no row carries. */
+  readonly unmatched: number;
 }
 
 interface Point {
@@ -130,7 +133,9 @@ export function calibrate(
       sweep: toSweep(pts),
     };
   });
-  return { questions, skipped };
+  const ids = new Set(rows.map((r) => r.id));
+  const unmatched = [...truth.keys()].filter((id) => !ids.has(id)).length;
+  return { questions, skipped, unmatched };
 }
 
 function toPoint(answer: Answer, expected: string | number | boolean): Point | undefined {
@@ -211,7 +216,7 @@ function toSweep(points: readonly Point[]): Cutoff[] {
   });
 }
 
-export function renderCalibration({ questions, skipped }: Calibration): string {
+export function renderCalibration({ questions, skipped, unmatched }: Calibration): string {
   const lines: string[] = [];
   for (const r of questions) {
     const levelError =
@@ -223,7 +228,7 @@ export function renderCalibration({ questions, skipped }: Calibration): string {
     for (const b of r.bins) {
       const gap = b.observed - b.meanPredicted;
       lines.push(
-        `  ${b.lo.toFixed(1)}–${b.hi.toFixed(1)}  ${String(b.n).padStart(6)}   ${b.meanPredicted.toFixed(3)}      ${b.observed.toFixed(3)}    ${gap >= 0 ? '+' : ''}${gap.toFixed(3)}`,
+        `  ${b.lo.toFixed(2)}–${b.hi.toFixed(2)}${String(b.n).padStart(6)}   ${b.meanPredicted.toFixed(3)}      ${b.observed.toFixed(3)}    ${gap >= 0 ? '+' : ''}${gap.toFixed(3)}`,
       );
     }
     lines.push(
@@ -246,6 +251,7 @@ export function renderCalibration({ questions, skipped }: Calibration): string {
       ...skips.map(([question, count]) => `  ${question}: ${count}`),
     );
   }
+  if (unmatched > 0) lines.push(`${unmatched} truth record(s) have no row in this run`);
   return lines.join('\n');
 }
 

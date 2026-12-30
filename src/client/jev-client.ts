@@ -2,7 +2,7 @@
  * src/client/jev-client.ts
  *
  * HTTP client for Jev. One request shape (`{ model, state, questions }`) served
- * by two providers: OpenRouter's `/api/alpha/decisions` and TypeSafe's own
+ * by two providers: OpenRouter's `/api/v1/decisions` and TypeSafe's own
  * `/v1/systemone`. Retries 408/429/5xx, timeouts, and dropped connections with
  * backoff, honors `retry-after`, validates the response with Zod, and reports
  * token usage, cost, and latency per call.
@@ -13,8 +13,6 @@ import {
   type AnswersFor,
   answerSchema,
   assertAnswerMatches,
-  type Entry,
-  type Question,
   type Questions,
 } from '../questions/index.ts';
 
@@ -24,18 +22,21 @@ export const PROVIDERS: Readonly<
   Record<Provider, { url: string; defaultModel: string; keyEnv: string }>
 > = {
   openrouter: {
-    url: 'https://openrouter.ai/api/alpha/decisions',
-    defaultModel: 'typesafe/jev-1.13',
+    url: 'https://openrouter.ai/api/v1/decisions',
+    defaultModel: 'typesafe/jev-1.16',
     keyEnv: 'OPENROUTER_API_KEY',
   },
   typesafe: {
     url: 'https://api.typesafe.ai/v1/systemone',
-    defaultModel: 'jev-1.13.0',
+    defaultModel: 'jev-1.16.0',
     keyEnv: 'TYPESAFE_API_KEY',
   },
 };
 
-/** Listed input price on both providers; output tokens are free. */
+/**
+ * Listed input price on both providers; output tokens are free. Prices a call
+ * only when the response does not say what it cost (OpenRouter's does).
+ */
 export const USD_PER_INPUT_TOKEN = 0.042 / 1_000_000;
 
 export type State = string | readonly State[] | { readonly [key: string]: State };
@@ -61,7 +62,11 @@ export interface JevResult<Qs extends Questions> {
 const responseSchema = z.object({
   model: z.string(),
   answers: z.record(z.string(), answerSchema),
-  usage: z.object({ input_tokens: z.number(), output_tokens: z.number() }),
+  usage: z.object({
+    input_tokens: z.number(),
+    output_tokens: z.number(),
+    cost: z.number().optional(),
+  }),
 });
 
 const RETRYABLE = new Set([408, 429, 500, 502, 503, 504, 524, 529]);
@@ -79,9 +84,12 @@ export class JevHttpError extends Error {
     this.status = status;
   }
 
-  /** The key is wrong or lacks access, so every other record would fail the same way. */
-  get isAuthFailure(): boolean {
-    return this.status === 401 || this.status === 403;
+  /**
+   * The key is wrong or lacks access (401, 403) or the account is out of credit
+   * (402), so every other request would fail the same way.
+   */
+  get isAccountFailure(): boolean {
+    return this.status === 401 || this.status === 402 || this.status === 403;
   }
 }
 
@@ -113,11 +121,7 @@ export class JevClient {
 
   /** The exact JSON body that would be sent — for `--dry-run` and tests. */
   payload(state: State, questions: Questions): Record<string, unknown> {
-    return {
-      model: this.model,
-      state,
-      questions: this.provider === 'openrouter' ? stringifyEntries(questions) : questions,
-    };
+    return { model: this.model, state, questions };
   }
 
   async ask<const Qs extends Questions>(state: State, questions: Qs): Promise<JevResult<Qs>> {
@@ -127,6 +131,7 @@ export class JevClient {
     for (;;) {
       attempt += 1;
       let res: Response;
+      let text: string;
       try {
         res = await this.#fetch(this.url, {
           method: 'POST',
@@ -134,8 +139,9 @@ export class JevClient {
           body,
           signal: AbortSignal.timeout(this.#timeoutMs),
         });
+        text = await res.text();
       } catch (error) {
-        // A timeout or a dropped connection is as transient as a 503.
+        // A timeout or a dropped connection, mid-body included, is as transient as a 503.
         if (attempt >= this.#maxAttempts) {
           const reason = error instanceof Error ? error.message : String(error);
           throw new Error(
@@ -149,7 +155,7 @@ export class JevClient {
         continue;
       }
       if (res.ok) {
-        const parsed = parseResponse(await res.text());
+        const parsed = parseResponse(text);
         for (const [id, question] of Object.entries(questions)) {
           const answer = parsed.answers[id];
           if (!answer) throw new Error(`response is missing answer "${id}"`);
@@ -162,12 +168,11 @@ export class JevClient {
             inputTokens: parsed.usage.input_tokens,
             outputTokens: parsed.usage.output_tokens,
           },
-          costUsd: parsed.usage.input_tokens * USD_PER_INPUT_TOKEN,
+          costUsd: parsed.usage.cost ?? parsed.usage.input_tokens * USD_PER_INPUT_TOKEN,
           latencyMs: Math.round(performance.now() - started),
           attempts: attempt,
         };
       }
-      const text = await res.text();
       if (!RETRYABLE.has(res.status) || attempt >= this.#maxAttempts) {
         throw new JevHttpError(this.provider, res.status, attempt, text);
       }
@@ -214,42 +219,4 @@ export function retryDelayMs(retryAfter: string | null, attempt: number, now = D
     }
   }
   return 500 * 2 ** (attempt - 1) + Math.random() * 250;
-}
-
-/**
- * OpenRouter validates `instructions` and criteria values as strings, so
- * structured entries are JSON-encoded on the wire. TypeSafe accepts them as-is.
- */
-export function stringifyEntries(questions: Questions): Record<string, Question> {
-  const asString = (entry: NonNullable<Entry>): string =>
-    typeof entry === 'string' ? entry : JSON.stringify(entry);
-  const out: Record<string, Question> = {};
-  for (const [id, q] of Object.entries(questions)) {
-    const instructions = asString(q.instructions);
-    switch (q.type) {
-      case 'choice':
-        out[id] = {
-          type: 'choice',
-          instructions,
-          // A null option value is the one null OpenRouter accepts.
-          criteria: Object.fromEntries(
-            Object.entries(q.criteria).map(([k, v]) => [k, v === null ? null : asString(v)]),
-          ),
-        };
-        break;
-      case 'score':
-        out[id] = { type: 'score', instructions, criteria: q.criteria.map(asString) };
-        break;
-      case 'noul':
-        out[id] = q.criteria
-          ? {
-              type: 'noul',
-              instructions,
-              criteria: { true: asString(q.criteria.true), false: asString(q.criteria.false) },
-            }
-          : { type: 'noul', instructions };
-        break;
-    }
-  }
-  return out;
 }

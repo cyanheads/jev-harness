@@ -103,15 +103,18 @@ describe('runExperiment', () => {
     expect(calls).toBe(1);
   });
 
-  test('stops at the first auth failure instead of failing every record', async () => {
+  test.each([
+    [401, 'User not found.'],
+    [402, 'Insufficient credits'],
+  ])('stops at the first %i instead of failing every record', async (status, message) => {
     let calls = 0;
     const client = clientWith(() => {
       calls += 1;
-      return new Response('{"error":{"message":"User not found."}}', { status: 401 });
+      return Response.json({ error: { message } }, { status });
     });
     const records = Array.from({ length: 50 }, (_, i) => ({ id: String(i), data: { text: 'x' } }));
     await expect(runExperiment(client, experiment, records, { concurrency: 2 })).rejects.toThrow(
-      /401/,
+      message,
     );
     expect(calls).toBeLessThanOrEqual(2);
   });
@@ -151,6 +154,34 @@ describe('runExperiment', () => {
       attempts: 1,
     } as const;
     expect(renderReport(scored, { rows: [row], failures: [] })).toContain('1 {"label":"broken"}');
+  });
+
+  test('report tallies an option named like an Object.prototype member', async () => {
+    const client = clientWith(() => ok('constructor', 0.2));
+    const js = defineExperiment({
+      name: 'js',
+      description: 'options are method names',
+      questions: { dept: choice('Which method?', { constructor: null, toString: null }) },
+      state: () => 'x',
+    });
+    const outcome = await runExperiment(client, js, [{ id: '1', data: { text: 'x' } }]);
+    expect(renderReport(js, outcome)).toContain('100.0%      1  constructor');
+  });
+
+  test('report says a question no row answered has no answers, without empty statistics', () => {
+    const row: RunRow = {
+      id: '1',
+      experiment: 'test-exp',
+      model: 'm',
+      answers: { urgent: { type: 'noul', noul: 0.9 } },
+      usage: { inputTokens: 1, outputTokens: 0 },
+      costUsd: 0,
+      latencyMs: 1,
+      attempts: 1,
+    };
+    const report = renderReport(experiment, { rows: [row], failures: [] });
+    expect(report).toContain('[choice] dept — answered in 0 of 1 rows');
+    expect(report).not.toMatch(/NaN|Infinity/);
   });
 
   test('report notes a question whose answer barely varies, from 20 rows up', async () => {

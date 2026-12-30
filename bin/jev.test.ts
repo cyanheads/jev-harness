@@ -26,6 +26,23 @@ async function jev(
 
 const DRY_RUN = ['run', 'mcp-error-triage', '--input', 'samples/mcp-errors.jsonl', '--dry-run'];
 
+/** A rows file holding one answered record, as an earlier run would have left it. */
+async function rowsFile(id: string, experiment: string): Promise<string> {
+  const path = join(await mkdtemp(join(tmpdir(), 'jev-rows-')), 'prior.jsonl');
+  const row = {
+    id,
+    experiment,
+    model: 'm',
+    answers: { urgent: { type: 'noul', noul: 0.4 } },
+    usage: { inputTokens: 1, outputTokens: 1 },
+    costUsd: 0,
+    latencyMs: 1,
+    attempts: 1,
+  };
+  await Bun.write(path, `${JSON.stringify(row)}\n`);
+  return path;
+}
+
 describe('jev CLI flags', () => {
   test.each([
     ['--concurrency', 'abc'],
@@ -48,18 +65,18 @@ describe('jev CLI flags', () => {
 });
 
 describe('jev --dry-run', () => {
-  test('previews the OpenRouter payload by default: entries JSON-encoded', async () => {
+  test('previews the OpenRouter payload by default', async () => {
     const { stdout } = await jev(DRY_RUN);
     const payload = JSON.parse(stdout);
-    expect(payload.model).toBe('typesafe/jev-1.13');
-    expect(typeof payload.questions.origin.instructions).toBe('string');
+    expect(payload.model).toBe('typesafe/jev-1.16');
+    expect(payload.questions.origin.instructions.question).toBe(
+      'Who is responsible for this error?',
+    );
   });
 
   test('follows JEV_PROVIDER, as the real call would', async () => {
     const { stdout } = await jev(DRY_RUN, { JEV_PROVIDER: 'typesafe' });
-    const payload = JSON.parse(stdout);
-    expect(payload.model).toBe('jev-1.13.0');
-    expect(typeof payload.questions.origin.instructions).toBe('object');
+    expect(JSON.parse(stdout).model).toBe('jev-1.16.0');
   });
 
   test('ask honors --provider and --model', async () => {
@@ -93,9 +110,7 @@ describe('jev --dry-run', () => {
   });
 
   test('--resume sends only the records the rows file lacks', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'jev-resume-'));
-    const rows = join(dir, 'prior.jsonl');
-    await Bun.write(rows, '{"id":"t1","experiment":"ticket-routing"}\n');
+    const rows = await rowsFile('t1', 'ticket-routing');
     const { exitCode, stderr } = await jev([
       'run',
       'ticket-routing',
@@ -110,9 +125,7 @@ describe('jev --dry-run', () => {
   });
 
   test('--resume refuses the rows of another experiment', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'jev-resume-'));
-    const rows = join(dir, 'prior.jsonl');
-    await Bun.write(rows, '{"id":"t1","experiment":"mcp-error-triage"}\n');
+    const rows = await rowsFile('t1', 'mcp-error-triage');
     const { exitCode, stderr } = await jev([
       'run',
       'ticket-routing',
@@ -134,5 +147,32 @@ describe('jev --dry-run', () => {
     const { exitCode, stderr } = await jev(['ask', '--state', 'x', ...flags, '--dry-run']);
     expect(exitCode).toBe(1);
     expect(stderr).toContain(message);
+  });
+
+  test('ask reads an id only from one word before the first =', async () => {
+    const { stdout } = await jev([
+      'ask',
+      '--state',
+      'x',
+      '--noul',
+      'active = Is it on?',
+      '--noul',
+      'Does it say status=active?',
+      '--dry-run',
+    ]);
+    expect(JSON.parse(stdout).questions).toEqual({
+      active: { type: 'noul', instructions: 'Is it on?' },
+      q2: { type: 'noul', instructions: 'Does it say status=active?' },
+    });
+  });
+});
+
+describe('jev analysis commands', () => {
+  test('name a file that is not a rows file, and where it is wrong', async () => {
+    const rows = await rowsFile('t1', 'ticket-routing');
+    const { exitCode, stderr } = await jev(['compare', rows, 'samples/tickets.jsonl']);
+    expect(exitCode).toBe(1);
+    expect(stderr).toContain('samples/tickets.jsonl is not a rows file: entry 1 is wrong at');
+    expect(stderr).toContain('answers');
   });
 });

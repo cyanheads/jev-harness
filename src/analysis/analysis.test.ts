@@ -72,6 +72,32 @@ describe('calibrate', () => {
     expect(renderCalibration(result)).toContain('  kind: 1');
   });
 
+  test('counts truth records the run has no row for', () => {
+    const rows = [row('a', { kind: kind('bug', 0.8) })];
+    const truth = new Map<string, Truth>([
+      ['a', { kind: 'bug' }],
+      ['a-typo', { kind: 'bug' }],
+    ]);
+    const result = calibrate(rows, truth);
+    expect(result.questions[0]?.n).toBe(1);
+    expect(result.unmatched).toBe(1);
+    expect(renderCalibration(result)).toContain('1 truth record(s) have no row in this run');
+  });
+
+  test('labels bins narrower than a tenth distinctly', () => {
+    const rows = [
+      row('a', { flag: { type: 'noul', noul: 0.06 } }),
+      row('b', { flag: { type: 'noul', noul: 0.12 } }),
+    ];
+    const truth = new Map<string, Truth>([
+      ['a', { flag: false }],
+      ['b', { flag: false }],
+    ]);
+    const text = renderCalibration(calibrate(rows, truth, 20));
+    expect(text).toContain('0.05–0.10');
+    expect(text).toContain('0.10–0.15');
+  });
+
   test('scores a Score against a level index, by its most probable level', () => {
     const level = (s: number, probabilities: Record<string, number>): Answer => ({
       type: 'score',
@@ -88,13 +114,14 @@ describe('calibrate', () => {
       ['a', { sev: 2 }],
       ['b', { sev: 1 }],
     ]);
-    const { questions, skipped } = calibrate(rows, truth);
-    expect(questions[0]?.type).toBe('score');
-    expect(questions[0]?.accuracy).toBe(0.5);
-    expect(questions[0]?.meanLevelError).toBeCloseTo(0.3);
-    expect(skipped).toEqual({});
+    const result = calibrate(rows, truth);
+    const [sev] = result.questions;
+    expect(sev?.type).toBe('score');
+    expect(sev?.accuracy).toBe(0.5);
+    expect(sev?.meanLevelError).toBeCloseTo(0.3);
+    expect(result.skipped).toEqual({});
     expect(calibrate(rows, new Map([['a', { sev: 3 }]])).skipped).toEqual({ sev: 1 });
-    expect(renderCalibration({ questions, skipped })).toContain('mean level error 0.300');
+    expect(renderCalibration(result)).toContain('mean level error 0.300');
   });
 
   test('sweeps thresholds: rows kept, precision among them, and recall', () => {
@@ -187,8 +214,15 @@ describe('stability', () => {
   });
 
   test('only compares records present in every run', () => {
+    const flag = (noul: number) => ({ flag: { type: 'noul', noul } as const });
+    const runA = [row('a', flag(0.4)), row('b', flag(0.1))];
+    const runB = [row('a', flag(0.4)), row('c', flag(0.9))];
+    expect(stability([runA, runB])[0]).toMatchObject({ n: 1, maxAbsDiff: 0 });
+  });
+
+  test('refuses runs with no record in common', () => {
     const runA = [row('a', { flag: { type: 'noul', noul: 0.4 } })];
     const runB = [row('b', { flag: { type: 'noul', noul: 0.4 } })];
-    expect(stability([runA, runB])).toEqual([]);
+    expect(() => stability([runA, runB])).toThrow('share no record ids');
   });
 });

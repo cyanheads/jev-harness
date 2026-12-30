@@ -27,11 +27,11 @@ describe('builders', () => {
 
   test('null is typed out everywhere but a Choice option value', () => {
     expect(choice('Which?', { a: null, b: null }).criteria).toEqual({ a: null, b: null });
-    // @ts-expect-error OpenRouter answers a null instruction with a 400
+    // @ts-expect-error a null instruction on a Noul without criteria is a 400
     noul(null);
-    // @ts-expect-error OpenRouter answers a null Score level with a 400
+    // @ts-expect-error a null Score level is a 400
     score('How bad?', [null, 'high']);
-    // @ts-expect-error OpenRouter answers a null Noul side with a 400
+    // @ts-expect-error a side with nothing to say is left out, not null
     noul('Urgent?', { true: null, false: 'no' });
   });
 

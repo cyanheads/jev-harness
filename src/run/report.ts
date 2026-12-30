@@ -53,6 +53,8 @@ export function renderReport(experiment: Experiment, outcome: RunOutcome): strin
       '',
       `[${type}] ${id}${answered < n ? ` — answered in ${answered} of ${n} rows` : ''}`,
     );
+    // Resumed rows can predate a question the experiment has since gained.
+    if (answered === 0) continue;
     switch (type) {
       case 'choice': {
         const picked = answers.filter((a) => a?.type === 'choice');
@@ -140,7 +142,7 @@ function questionIndex(experiment: Experiment, rows: readonly RunRow[]): Questio
         answer.type === 'score'
           ? Object.entries(answer.legend)
               .sort(([a], [b]) => Number(a) - Number(b))
-              .map(([, label]) => label)
+              .map(([, level]) => entryLabel(level))
           : [];
       seen.set(id, { id, type: answer.type, levels });
     }
@@ -152,8 +154,8 @@ function entryLabel(entry: Entry): string {
   return typeof entry === 'string' ? entry : JSON.stringify(entry);
 }
 
-function topShareNote(counts: Record<string, number>, total: number): string[] {
-  const top = Math.max(...Object.values(counts));
+function topShareNote(counts: ReadonlyMap<string, number>, total: number): string[] {
+  const top = Math.max(...counts.values());
   return total >= NOTE_MIN_ROWS && top / total >= NOTE_TOP_SHARE
     ? [
         `  ! one answer on ${pct(top, total)} of rows; a question that rarely changes separates little`,
@@ -161,14 +163,15 @@ function topShareNote(counts: Record<string, number>, total: number): string[] {
     : [];
 }
 
-function tally(values: readonly string[]): Record<string, number> {
-  const counts: Record<string, number> = {};
-  for (const v of values) counts[v] = (counts[v] ?? 0) + 1;
+/** A `Map`, since option keys and derived values are free text (`constructor` included). */
+function tally(values: readonly string[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const v of values) counts.set(v, (counts.get(v) ?? 0) + 1);
   return counts;
 }
 
-function shareLines(counts: Record<string, number>, total: number): string[] {
-  const sorted = Object.entries(counts).sort((a, b) => b[1] - a[1]);
+function shareLines(counts: ReadonlyMap<string, number>, total: number): string[] {
+  const sorted = [...counts].sort((a, b) => b[1] - a[1]);
   const lines = sorted
     .slice(0, MAX_SHARE_LINES)
     .map(([k, v]) => `  ${pct(v, total).padStart(6)}  ${String(v).padStart(5)}  ${k}`);

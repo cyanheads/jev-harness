@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { choice, noul, score } from '../questions/index.ts';
-import { JevClient, JevHttpError, retryDelayMs, stringifyEntries } from './index.ts';
+import { JevClient, JevHttpError, retryDelayMs } from './index.ts';
 
 const questions = {
   dept: choice('Which team?', { billing: 'Money', technical: 'Bugs', other: null }),
@@ -9,7 +9,7 @@ const questions = {
 };
 
 const okBody = {
-  model: 'typesafe/jev-1.13-20260917',
+  model: 'typesafe/jev-1.16-20261216',
   answers: {
     dept: {
       type: 'choice',
@@ -55,17 +55,58 @@ describe('JevClient', () => {
     const client = new JevClient({ provider: 'openrouter', apiKey: 'k', fetch: fetchImpl });
     const result = await client.ask({ text: 'charged twice' }, questions);
 
-    expect(calls[0]?.url).toBe('https://openrouter.ai/api/alpha/decisions');
+    expect(calls[0]?.url).toBe('https://openrouter.ai/api/v1/decisions');
     expect(calls[0]?.body).toMatchObject({
-      model: 'typesafe/jev-1.13',
+      model: 'typesafe/jev-1.16',
       state: { text: 'charged twice' },
     });
     expect(result.answers.dept.choice).toBe('billing');
     expect(result.answers.urgent.noul).toBeCloseTo(0.71);
     expect(result.answers.mood.score).toBeCloseTo(1.3);
-    expect(result.costUsd).toBeCloseTo(0.000042);
-    expect(result.model).toBe('typesafe/jev-1.13-20260917');
+    expect(result.costUsd).toBeCloseTo(0.000042, 9);
+    expect(result.model).toBe('typesafe/jev-1.16-20261216');
     expect(result.attempts).toBe(1);
+  });
+
+  test('takes the billed cost over the listed price when the response states it', async () => {
+    const billed = { ...okBody, usage: { ...okBody.usage, cost: 0.000021 } };
+    const { fetchImpl } = fakeFetch([{ status: 200, body: billed }]);
+    const client = new JevClient({ provider: 'openrouter', apiKey: 'k', fetch: fetchImpl });
+    expect((await client.ask('x', questions)).costUsd).toBe(0.000021);
+  });
+
+  test('sends structured entries as they are and reads a structured legend back', async () => {
+    const structured = {
+      dept: choice({ question: 'Which team?' }, { billing: { what: 'money' }, other: null }),
+      mood: score('How annoyed?', [{ label: 'calm' }, { label: 'angry' }]),
+      ok: noul('Fine?', { false: ['no', 'never'] }),
+    };
+    const { fetchImpl, calls } = fakeFetch([
+      {
+        status: 200,
+        body: {
+          ...okBody,
+          answers: {
+            dept: okBody.answers.dept,
+            mood: { ...okBody.answers.mood, legend: { '0': { label: 'calm' }, '1': 'angry' } },
+            ok: { type: 'noul', noul: 0.2 },
+          },
+        },
+      },
+    ]);
+    const client = new JevClient({ provider: 'openrouter', apiKey: 'k', fetch: fetchImpl });
+    const result = await client.ask('x', structured);
+    expect(calls[0]?.body).toMatchObject({
+      questions: {
+        dept: {
+          instructions: { question: 'Which team?' },
+          criteria: { billing: { what: 'money' }, other: null },
+        },
+        mood: { criteria: [{ label: 'calm' }, { label: 'angry' }] },
+        ok: { criteria: { false: ['no', 'never'] } },
+      },
+    });
+    expect(result.answers.mood.legend['0']).toEqual({ label: 'calm' });
   });
 
   test('retries a 429 honoring retry-after, then succeeds', async () => {
@@ -106,12 +147,17 @@ describe('JevClient', () => {
     expect(calls).toHaveLength(1);
   });
 
-  test('marks a 401 as an auth failure', async () => {
-    const { fetchImpl } = fakeFetch([{ status: 401, body: { error: 'User not found.' } }]);
+  test.each([
+    [401, true],
+    [402, true],
+    [403, true],
+    [422, false],
+  ])('a %i is an account failure: %p', async (status, expected) => {
+    const { fetchImpl } = fakeFetch([{ status, body: { error: 'nope' } }]);
     const client = new JevClient({ provider: 'openrouter', apiKey: 'k', fetch: fetchImpl });
     const error = await client.ask('x', questions).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(JevHttpError);
-    expect((error as JevHttpError).isAuthFailure).toBe(true);
+    expect((error as JevHttpError).isAccountFailure).toBe(expected);
   });
 
   test('retries a dropped connection, then succeeds', async () => {
@@ -141,29 +187,33 @@ describe('JevClient', () => {
     );
   });
 
+  test('a connection dropped mid-body counts as a failed attempt', async () => {
+    const fetchImpl = (async () =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode('{"model":'));
+            controller.error(new Error('connection reset'));
+          },
+        }),
+      )) as unknown as typeof fetch;
+    const client = new JevClient({
+      provider: 'openrouter',
+      apiKey: 'k',
+      fetch: fetchImpl,
+      maxAttempts: 1,
+    });
+    await expect(client.ask('x', questions)).rejects.toThrow(
+      'Jev openrouter request failed after 1 attempt(s): connection reset',
+    );
+  });
+
   test('rejects an answer outside the declared options', async () => {
     const bad = structuredClone(okBody);
     bad.answers.dept.choice = 'sales';
     const { fetchImpl } = fakeFetch([{ status: 200, body: bad }]);
     const client = new JevClient({ provider: 'openrouter', apiKey: 'k', fetch: fetchImpl });
     await expect(client.ask('x', questions)).rejects.toThrow(/not one of/);
-  });
-});
-
-describe('stringifyEntries', () => {
-  test('JSON-encodes structured entries and keeps strings and nulls', () => {
-    const out = stringifyEntries({
-      dept: choice(
-        { question: 'Which team?', focus: 'primary request' },
-        { billing: { what: 'money' }, other: null },
-      ),
-      ok: noul('fine?', { true: ['yes', 'affirmative'], false: 'no' }),
-    });
-    expect(out.dept).toMatchObject({
-      instructions: '{"question":"Which team?","focus":"primary request"}',
-      criteria: { billing: '{"what":"money"}', other: null },
-    });
-    expect(out.ok).toMatchObject({ criteria: { true: '["yes","affirmative"]', false: 'no' } });
   });
 });
 

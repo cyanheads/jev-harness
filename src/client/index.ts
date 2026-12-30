@@ -10,6 +10,5 @@ export {
   type Provider,
   retryDelayMs,
   type State,
-  stringifyEntries,
   USD_PER_INPUT_TOKEN,
 } from './jev-client.ts';

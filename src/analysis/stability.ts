@@ -30,6 +30,8 @@ export function stability(runs: readonly (readonly RunRow[])[]): QuestionStabili
   const [first, ...others] = byId;
   if (!first) throw new Error('unreachable: runs is non-empty');
   const shared = [...first.keys()].filter((id) => others.every((m) => m.has(id)));
+  // Runs over different inputs are the wrong files, not a perfectly stable question.
+  if (shared.length === 0) throw new Error('the runs share no record ids');
 
   const diffs = new Map<string, { type: Answer['type']; values: number[]; flips: number }>();
   for (const id of shared) {

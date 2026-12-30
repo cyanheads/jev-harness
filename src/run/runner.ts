@@ -58,9 +58,10 @@ export async function runExperiment(
   let next = 0;
 
   /**
-   * Set by the first error that ends the run: an auth failure, after which every
-   * remaining record would fail the same way, or a sink that threw. Workers stop
-   * taking records; requests already in flight finish before the run rejects.
+   * Set by the first error that ends the run: a rejected key or an empty account,
+   * after which every remaining record would fail the same way, or a sink that
+   * threw. Workers stop taking records; requests already in flight finish before
+   * the run rejects.
    */
   let fatal: { readonly error: unknown } | undefined;
 
@@ -96,7 +97,7 @@ export async function runExperiment(
           ...(options.keepState && { state }),
         };
       } catch (error) {
-        if (error instanceof JevHttpError && error.isAuthFailure) {
+        if (error instanceof JevHttpError && error.isAccountFailure) {
           fatal ??= { error };
           return;
         }
