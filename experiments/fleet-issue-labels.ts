@@ -108,10 +108,20 @@ export default defineExperiment({
       },
     ),
     security: noul(
-      'The issue concerns a vulnerability, CVE, credential or secret handling, injection, sandbox escape, or other security hardening.',
+      'Resolving the issue closes a security weakness in the project itself: a vulnerability, a leaked or mishandled credential, an injection, or a missing protection against an attacker.',
+      {
+        true: 'The issue names what an attacker or an unauthorized caller could do, or a secret that is exposed.',
+        false:
+          'Security data is only what the tool looks up, authentication is added as a feature, or text is escaped or decoded so that it displays correctly.',
+      },
     ),
     performance: noul(
-      'The issue concerns memory, CPU, latency, throughput, rate limits, or resource usage.',
+      'The main problem in the issue is that the project is slow, or uses too much memory, CPU, disk, or connections.',
+      {
+        true: 'The issue reports or fixes slowness, a memory or process leak, or heavy use of a resource.',
+        false:
+          'The issue is about rate limits or quotas, how large a response is, pagination, or configuration, and speed or resource use is at most a side effect.',
+      },
     ),
     regression: noul(
       'The issue states that something worked before and broke after an update, upgrade, or change.',

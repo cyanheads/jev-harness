@@ -36,15 +36,17 @@
  *   bun run scripts/label-issues.ts --from results/issue-labels/<stamp>.issues.jsonl
  */
 
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
+import { z } from 'zod';
 import experiment, {
   type Derived,
   FLAG_ANSWER,
   type Issue,
 } from '../experiments/fleet-issue-labels.ts';
 import { JevClient } from '../src/client/index.ts';
+import { readJsonl } from '../src/input/index.ts';
 import { type RunRow, renderReport, runExperiment } from '../src/run/index.ts';
 
 const OWNER = 'cyanheads';
@@ -60,6 +62,16 @@ const { values: args } = parseArgs({
     concurrency: { type: 'string', default: '8' },
   },
 });
+const flags = z
+  .object({
+    limit: z.coerce.number().int().positive().optional(),
+    concurrency: z.coerce.number().int().positive(),
+  })
+  .safeParse(args);
+if (!flags.success) {
+  console.error(z.prettifyError(flags.error));
+  process.exit(1);
+}
 
 async function sh(cmd: string[]): Promise<string> {
   const proc = Bun.spawn(cmd, { stdout: 'pipe', stderr: 'pipe' });
@@ -131,7 +143,7 @@ function evidence(row: RunRow, label: string): string {
   return a?.type === 'noul' ? ` ${a.noul.toFixed(2)}` : '';
 }
 
-const cell = (s: string) => s.replace(/\|/g, '\\|').replace(/\s+/g, ' ').trim();
+const cell = (s: string) => s.replace(/[\\|]/g, '\\$&').replace(/\s+/g, ' ').trim();
 
 /**
  * One row per issue with a proposed change: type swaps first (both halves of the
@@ -175,11 +187,10 @@ mkdirSync(OUT_DIR, { recursive: true });
 const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
 
 let issues: Issue[];
+/** Repos whose fetch failed: named in the report, and the script exits 2. */
+const unfetched: string[] = [];
 if (args.from) {
-  issues = readFileSync(args.from, 'utf-8')
-    .split('\n')
-    .filter(Boolean)
-    .map((l) => JSON.parse(l) as Issue);
+  issues = (await readJsonl(args.from)) as Issue[];
   console.error(`loaded ${issues.length} issues from ${args.from}`);
 } else {
   const repos = (args.repos ?? '')
@@ -192,6 +203,7 @@ if (args.from) {
       return await fetchIssues(repo);
     } catch (error) {
       console.error(`! ${repo}: ${error instanceof Error ? error.message : String(error)}`);
+      unfetched.push(repo);
       return [];
     }
   });
@@ -200,18 +212,25 @@ if (args.from) {
   writeFileSync(issuesPath, `${issues.map((i) => JSON.stringify(i)).join('\n')}\n`);
   console.error(`${issues.length} open issues → ${issuesPath}`);
 }
-if (args['fetch-only']) process.exit(0);
+if (unfetched.length > 0) process.exitCode = 2;
+if (args['fetch-only']) process.exit();
 
 const outsideCount = issues.filter((i) => i.authorRole === 'outside').length;
 issues = issues.filter((i) => i.authorRole === 'maintainer');
-if (args.limit) issues = issues.slice(0, Number(args.limit));
+issues = issues.slice(0, flags.data.limit);
+if (issues.length === 0) {
+  console.error('label-issues: no maintainer-authored issues to judge');
+  process.exit(1);
+}
 
 const records = issues.map((i) => ({ id: `${i.repo}#${i.number}`, data: i }));
 const byId = new Map(records.map((r) => [r.id, r.data]));
+const rowsPath = resolve(OUT_DIR, `${stamp}.rows.jsonl`);
 let done = 0;
 const outcome = await runExperiment(new JevClient(), experiment, records, {
-  concurrency: Number(args.concurrency),
-  onRow: () => {
+  concurrency: flags.data.concurrency,
+  onRow: (row) => {
+    appendFileSync(rowsPath, `${JSON.stringify(row)}\n`);
     done += 1;
     if (done % 25 === 0 || done === records.length) {
       process.stderr.write(`\r${done}/${records.length}`);
@@ -223,9 +242,6 @@ const outcome = await runExperiment(new JevClient(), experiment, records, {
 });
 process.stderr.write('\n');
 
-const rowsPath = resolve(OUT_DIR, `${stamp}.rows.jsonl`);
-writeFileSync(rowsPath, `${outcome.rows.map((r) => JSON.stringify(r)).join('\n')}\n`);
-
 const derived = outcome.rows.map((r) => r.derived as Derived);
 const pct = (n: number) => `${((n / Math.max(1, derived.length)) * 100).toFixed(1)}%`;
 const sum = (f: (d: Derived) => number) => derived.reduce((s, d) => s + f(d), 0);
@@ -233,6 +249,7 @@ const report = [
   `# Fleet issue labels — ${stamp}`,
   '',
   `${derived.length} maintainer-authored issues judged (${outsideCount} outside-authored skipped), ${outcome.failures.length} failed · model ${outcome.rows[0]?.model ?? '?'}`,
+  ...(unfetched.length > 0 ? [`not fetched, so not judged: ${unfetched.join(', ')}`] : []),
   `type agrees with existing label: ${pct(derived.filter((d) => d.type_agrees).length)} · full set agrees: ${pct(derived.filter((d) => d.set_agrees).length)}`,
   `proposed: ${sum((d) => d.additions.length)} additions · ${sum((d) => d.removals.length)} removals · ${derived.filter((d) => d.type_change).length} type swaps, across ${derived.filter((d) => !d.set_agrees).length} issues`,
   '',
