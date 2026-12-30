@@ -77,4 +77,6 @@ Record → `experiment.state(record)` → `JevClient.ask(state, questionsFor(exp
 
 ## Commit stance
 
-Standing commit+push grant once `bun run check` is green. Versioned: a release is a version bump in `package.json` + README badge, a `changelog/<series>/<version>.md` entry, `bun run changelog:build`, commit, annotated `vX.Y.Z` tag, push. No publish pipeline.
+Standing commit+push grant once `bun run check` is green. Versioned: a release is a version bump in `package.json` + README badge, a `changelog/<series>/<version>.md` entry, `bun run changelog:build`, commit, annotated `vX.Y.Z` tag, push, and a GitHub Release from the tag (`gh release create vX.Y.Z --verify-tag --notes-from-tag`). No publish pipeline.
+
+GitHub disables the CodeQL workflow after 60 days without a commit, and a push does not turn it back on. After pushing, check `gh workflow list --all`; `gh workflow enable CodeQL` restores it.
