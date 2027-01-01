@@ -1,5 +1,11 @@
 # jev-harness
 
+**Visibility:** public
+**GitHub Issues:** yes — run `gh issue list` before starting; file what you don't fix
+**Releases:** yes — version bump, dated changelog, annotated tag, GitHub Release
+**Gate:** `bun run check`
+**Ships to:** GitHub only, no registry
+
 Bun/TypeScript harness for TypeSafe's Jev decision model. An **experiment** (`experiments/<name>.ts`) declares typed questions and a record → `state` mapper; `bun run jev run <name> --input <path>` sends every record to Jev through OpenRouter and writes JSONL rows plus a report to `results/`. Apache-2.0.
 
 **Orientation:** this file is the behavioral layer. `README.md` has the command table, env vars, and structure. `docs/jev-prompting.md` is the condensed guide to writing questions; the live TypeSafe docs ([index](https://docs.typesafe.ai/llms.txt)) are the source of truth and every doc page serves Markdown with `.md` appended.
